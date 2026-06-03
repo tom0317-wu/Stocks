@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# 產出的報告（依個人使用，不納入版控）
+analysis_result/
+
+# 暫存與測試檔
+_*.py
+_*.txt
+_*.json
+_*.html
+*.log
+report_data_*.json
+
+# 個人資料或敏感設定
+.env
+*.local
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# macOS
+.DS_Store
+
+# 舊版 Word 報告（已改為 HTML 輸出）
+*.docx

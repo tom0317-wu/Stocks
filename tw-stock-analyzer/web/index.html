@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台股趨勢分析工具</title>
+<style>
+  :root { --navy:#1f3a5f; --accent:#0b5c8a; --line:#dde3e8; --bg:#f4f6f8; }
+  * { box-sizing:border-box; }
+  body { font-family:"Microsoft JhengHei","Segoe UI",sans-serif; margin:0; background:var(--bg); color:#222; }
+  header { background:var(--navy); color:#fff; padding:18px 24px; }
+  header h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; font-size:13px; opacity:.85; }
+  main { max-width:1080px; margin:0 auto; padding:20px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:20px; }
+  .card h2 { margin:0 0 14px; color:var(--navy); font-size:18px;
+             border-left:5px solid var(--accent); padding-left:10px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input[type=text] { font-size:16px; padding:9px 12px; border:1px solid #bcc6d0; border-radius:6px; width:200px; }
+  select { font-size:15px; padding:8px 10px; border:1px solid #bcc6d0; border-radius:6px; min-width:240px; }
+  button { font-size:15px; padding:9px 20px; border:none; border-radius:6px; background:var(--accent);
+           color:#fff; cursor:pointer; }
+  button:hover { background:#094a70; }
+  button:disabled { background:#9bb0c0; cursor:not-allowed; }
+  .hint { color:#666; font-size:13px; margin-top:8px; }
+  .status { margin-top:12px; font-size:14px; padding:10px 12px; border-radius:6px; display:none; }
+  .status.show { display:block; }
+  .status.info { background:#eef5fb; color:#0b5c8a; }
+  .status.error { background:#fdecea; color:#c0392b; }
+  .status.ok { background:#eafaf1; color:#1e8a44; }
+  .file-list { list-style:none; padding:0; margin:10px 0 0; max-height:160px; overflow:auto; }
+  .file-list li { padding:7px 10px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px;
+                  cursor:pointer; font-size:14px; }
+  .file-list li:hover { background:#eef5fb; }
+  .file-list li.active { background:var(--accent); color:#fff; }
+  iframe { width:100%; height:760px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .muted { color:#888; font-size:14px; }
+  .viewer-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  .viewer-head a { font-size:13px; color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>台股趨勢分析工具</h1>
+  <p>輸入股票代號即可分析（資料來源：台灣證交所公開資訊）。本工具為自動化整理，非投資建議。</p>
+</header>
+
+<main>
+  <!-- 區塊一：分析 -->
+  <section class="card">
+    <h2>1. 分析股票趨勢</h2>
+    <div class="row">
+      <input type="text" id="codeInput" placeholder="輸入股票代號，例如 2208" maxlength="6"
+             autocomplete="off" inputmode="numeric">
+      <button id="analyzeBtn">開始分析</button>
+    </div>
+    <div class="hint">目前僅支援「上市」股票。分析需向證交所抓資料，約需數秒，請稍候。</div>
+    <div class="status" id="status"></div>
+  </section>
+
+  <!-- 區塊二：歷史檢視 -->
+  <section class="card">
+    <h2>2. 檢視歷史資料</h2>
+    <div class="row">
+      <select id="folderSelect"><option value="">— 請選擇股票（代號_公司名稱）—</option></select>
+      <button id="refreshBtn" title="重新整理清單">↻ 重新整理</button>
+    </div>
+    <ul class="file-list" id="fileList"></ul>
+  </section>
+
+  <!-- 檢視結果 -->
+  <section class="card">
+    <div class="viewer-head">
+      <h2 style="margin:0;">檢視結果</h2>
+      <a id="openNew" href="#" target="_blank" style="display:none;">在新分頁開啟 ↗</a>
+    </div>
+    <p class="muted" id="viewerHint">分析完成或從上方點選歷史檔案後，報告會顯示在這裡。</p>
+    <iframe id="viewer" style="display:none;"></iframe>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function setStatus(msg, type) {
+  const el = $('status');
+  el.textContent = msg;
+  el.className = 'status show ' + (type || 'info');
+}
+
+function showReport(folder, file) {
+  const url = '/api/file?folder=' + encodeURIComponent(folder) + '&file=' + encodeURIComponent(file);
+  const v = $('viewer');
+  v.src = url;
+  v.style.display = 'block';
+  $('viewerHint').style.display = 'none';
+  const link = $('openNew');
+  link.href = url; link.style.display = 'inline';
+}
+
+// ---- 分析 ----
+async function analyze() {
+  const code = $('codeInput').value.trim();
+  if (!/^\d{4,6}$/.test(code)) {
+    setStatus('請輸入正確的股票代號（4~6 位數字）。', 'error');
+    return;
+  }
+  $('analyzeBtn').disabled = true;
+  setStatus('分析中，正在向證交所擷取資料並計算指標…', 'info');
+  try {
+    const res = await fetch('/api/analyze', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({code})
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      setStatus('✗ ' + data.msg, 'error');   // 查無代號等錯誤 → 提示並中斷
+      return;
+    }
+    setStatus('✓ 分析完成：' + data.name + '（' + data.code + '）｜評等：' + data.rating, 'ok');
+    await loadFolders(data.folder);                 // 重新整理下拉並選中本次
+    await loadFiles(data.folder, data.file);         // 載入檔案清單並顯示本次報告
+  } catch (e) {
+    setStatus('✗ 連線或伺服器錯誤：' + e, 'error');
+  } finally {
+    $('analyzeBtn').disabled = false;
+  }
+}
+
+// ---- 歷史：資料夾 ----
+async function loadFolders(selectFolder) {
+  const res = await fetch('/api/history');
+  const data = await res.json();
+  const sel = $('folderSelect');
+  sel.innerHTML = '<option value="">— 請選擇股票（代號_公司名稱）—</option>';
+  (data.folders || []).forEach(f => {
+    const opt = document.createElement('option');
+    opt.value = f.folder;
+    opt.textContent = f.code + '　' + f.name;
+    sel.appendChild(opt);
+  });
+  if (selectFolder) sel.value = selectFolder;
+}
+
+// ---- 歷史：檔案清單 ----
+async function loadFiles(folder, selectFile) {
+  const list = $('fileList');
+  list.innerHTML = '';
+  if (!folder) return;
+  const res = await fetch('/api/history?folder=' + encodeURIComponent(folder));
+  const data = await res.json();
+  (data.files || []).forEach(fname => {
+    const li = document.createElement('li');
+    li.textContent = fname.replace('.html', '').replace(/_/g, '-');  // 顯示 2026-05-31
+    li.dataset.file = fname;
+    li.onclick = () => {
+      document.querySelectorAll('.file-list li').forEach(x => x.classList.remove('active'));
+      li.classList.add('active');
+      showReport(folder, fname);
+    };
+    list.appendChild(li);
+  });
+  if (selectFile) {
+    const target = [...list.children].find(li => li.dataset.file === selectFile);
+    if (target) target.click();
+  } else if (list.children.length === 0) {
+    list.innerHTML = '<li class="muted" style="cursor:default;">此股票尚無報告</li>';
+  }
+}
+
+// ---- 綁定事件 ----
+$('analyzeBtn').onclick = analyze;
+$('codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') analyze(); });
+$('folderSelect').onchange = e => loadFiles(e.target.value, null);
+$('refreshBtn').onclick = () => loadFolders($('folderSelect').value);
+
+// 初始載入歷史清單
+loadFolders(null);
+</script>
+</body>
+</html>
