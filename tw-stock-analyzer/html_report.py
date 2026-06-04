@@ -47,6 +47,23 @@ def _table(headers, rows):
     return '<table class="kv"><thead><tr>%s</tr></thead><tbody>%s</tbody></table>' % (h, body)
 
 
+def _make_news_html(news_list):
+    """把新聞清單轉成 <li> HTML，鏈接中的 {} 需跳脫以免干擾 str.format()。"""
+    if not news_list:
+        return "<li>近期未取得相關新聞，請自行至 Google 新聞或 MOPS 查閱。</li>"
+    items = []
+    for n in news_list:
+        title = _esc(n.get("title", ""))
+        # URL 中大括號跳脫，避免 _TEMPLATE.format() 出錯
+        link  = _esc(n.get("link",  "")).replace("{", "{{").replace("}", "}}")
+        date  = _esc(n.get("date",  ""))
+        items.append(
+            '<li><a href="%s" target="_blank" rel="noopener">%s</a>'
+            ' <span class="news-date">%s</span></li>' % (link, title, date)
+        )
+    return "".join(items)
+
+
 def render(analysis):
     meta = analysis["meta"]
     summary = analysis["summary"]
@@ -55,6 +72,7 @@ def render(analysis):
     code = meta["code"]
     last_close = ps["close"][-1] if ps["close"] else None
     rating = summary["rating"]
+    market_label = meta.get("market_label", "上市（TWSE）")
 
     # 圖表資料（內嵌 JSON）
     chart_data = {
@@ -86,6 +104,7 @@ def render(analysis):
     macro_rows = [(m["name"], _fmt_field(m)) for m in mc["points"]]
 
     risks_html = "".join("<li>%s</li>" % _esc(r) for r in analysis["risks"])
+    news_html  = _make_news_html(analysis.get("news", []))
 
     price_txt = ("%.2f 元" % last_close) if last_close is not None else "資料未取得"
 
@@ -93,6 +112,7 @@ def render(analysis):
         title=_esc("%s（%s）投資評估報告" % (name, code)),
         name=_esc(name),
         code=_esc(code),
+        market_label=_esc(market_label),
         date=_esc(meta["date"]),
         generated=_esc(meta.get("generated_at", "")),
         price=_esc(price_txt),
@@ -115,6 +135,7 @@ def render(analysis):
         chip_interp=_esc(c["interpretation"]),
         macro_table=_table(["項目", "現況（日期／來源）"], macro_rows),
         macro_interp=_esc(mc["interpretation"]),
+        news=news_html,
         risks=risks_html,
         chart_json=chart_json,
     )
@@ -170,11 +191,20 @@ _TEMPLATE = """<!DOCTYPE html>
   ul.risks li {{ margin:4px 0; }}
   .foot {{ color:var(--grey); font-size:12px; font-style:italic; border-top:1px solid var(--line);
            margin-top:30px; padding-top:12px; }}
+  .market-badge {{ display:inline-block; font-size:12px; background:#eef5fb; color:var(--accent);
+                   border:1px solid var(--accent); border-radius:4px; padding:1px 7px;
+                   margin-left:6px; vertical-align:middle; }}
+  ul.news-list {{ list-style:none; padding:0; margin:0; }}
+  ul.news-list li {{ border-bottom:1px solid var(--line); padding:7px 2px; font-size:14px; }}
+  ul.news-list li:last-child {{ border-bottom:none; }}
+  ul.news-list a {{ color:var(--accent); text-decoration:none; }}
+  ul.news-list a:hover {{ text-decoration:underline; }}
+  .news-date {{ color:var(--grey); font-size:12px; margin-left:6px; }}
 </style>
 </head>
 <body>
   <h1>投資評估報告摘要</h1>
-  <div class="sub">{name}（{code}）</div>
+  <div class="sub">{name}（{code}）<span class="market-badge">{market_label}</span></div>
   <div class="meta">報告日期：{date}　|　現價：{price}　|　產生時間：{generated}</div>
   <div class="disc">本報告為證交所公開資料之自動化分析整理，僅供參考，非投資建議。</div>
 
@@ -215,7 +245,11 @@ _TEMPLATE = """<!DOCTYPE html>
   {macro_table}
   <div class="interp">{macro_interp}</div>
 
-  <h2>八、風險提醒與免責聲明</h2>
+  <h2>八、近期相關新聞</h2>
+  <ul class="news-list">{news}</ul>
+  <p style="font-size:12px;color:var(--grey)">新聞來源：Google News RSS；僅供參考，不代表本報告立場。</p>
+
+  <h2>九、風險提醒與免責聲明</h2>
   <ul class="risks">{risks}</ul>
   <div class="foot">免責聲明：本報告係根據撰寫當下之證交所公開資訊自動整理分析，數據可能有時間差或誤差，
   不保證完整與正確，亦不構成任何買賣建議或保證獲利。投資人應自行判斷並承擔風險。</div>
