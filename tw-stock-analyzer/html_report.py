@@ -118,6 +118,7 @@ def render(analysis):
         price=_esc(price_txt),
         rating=_esc(rating),
         rating_class=_rating_class(rating),
+        rating_desc=_esc(summary.get("rating_desc", "")),
         oneliner=_esc(summary["oneliner"]),
         trend=_esc(summary["trend"]),
         add_timing=_esc(summary["add_timing"]),
@@ -191,6 +192,7 @@ _TEMPLATE = """<!DOCTYPE html>
   ul.risks li {{ margin:4px 0; }}
   .foot {{ color:var(--grey); font-size:12px; font-style:italic; border-top:1px solid var(--line);
            margin-top:30px; padding-top:12px; }}
+  .rating-desc {{ display:block; margin-top:6px; font-size:14px; color:var(--grey); font-style:italic; }}
   .market-badge {{ display:inline-block; font-size:12px; background:#eef5fb; color:var(--accent);
                    border:1px solid var(--accent); border-radius:4px; padding:1px 7px;
                    margin-left:6px; vertical-align:middle; }}
@@ -210,7 +212,8 @@ _TEMPLATE = """<!DOCTYPE html>
 
   <h2>一、懶人包結論（先看這個就好）</h2>
   <div class="conclusion">
-    <p><span class="badge {rating_class}">投資評等：{rating}</span></p>
+    <p><span class="badge {rating_class}">投資評等：{rating}</span>
+    <span class="rating-desc">{rating_desc}</span></p>
     <p><b>一句話總結：</b>{oneliner}</p>
     <p><b>未來趨勢：</b>{trend}</p>
     <p><b>加碼時機：</b>{add_timing}</p>

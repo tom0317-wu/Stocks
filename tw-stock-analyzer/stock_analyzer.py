@@ -30,11 +30,12 @@ def analyze(code):
     market = company.get("market", "twse")
     name   = company["name"]
 
-    history   = tw.get_price_history(code, months=7, market=market)
-    valuation = tw.get_valuation(code, market=market)
-    inst      = tw.get_institutional(code, market=market)
-    fin_data  = tw.get_financial_data(code, market=market)
-    news      = tw.get_news(code, name)
+    history    = tw.get_price_history(code, months=7, market=market)
+    valuation  = tw.get_valuation(code, market=market)
+    inst       = tw.get_institutional(code, market=market)
+    fin_data   = tw.get_financial_data(code, market=market)
+    news       = tw.get_news(code, name)
+    macro_data = tw.get_macro_data()
 
     today = datetime.date.today()
     analysis = {
@@ -52,7 +53,7 @@ def analyze(code):
         "price_series": _build_price_series(history),
         "fundamental": _build_fundamental(valuation, fin_data, company),
         "chips": _build_chips(inst, market),
-        "macro": _build_macro(),
+        "macro": _build_macro(macro_data),
         "risks": _risks(),
         "news": news,
     }
@@ -300,16 +301,34 @@ def _build_chips(inst, market="twse"):
     }
 
 
-def _build_macro():
+def _build_macro(macro_data=None):
+    macro_data = macro_data or {}
+
+    # 利率
+    ir = macro_data.get("interest_rate")
+    ir_date = macro_data.get("interest_date", "")
+    if ir is not None:
+        ir_value = "重貼現率 %.2f%%（升息時股市資金成本上升；降息時有利股市）" % ir
+    else:
+        ir_value = "資料未取得（請查中央銀行最新政策利率）"
+
     return {
         "points": [
-            {"name": "利率 / 央行政策", "value": "資料未取得（請查中央銀行最新政策利率）", "source": "中央銀行", "as_of": "—"},
-            {"name": "通膨 CPI",        "value": "資料未取得（請查主計總處）",             "source": "主計總處", "as_of": "—"},
-            {"name": "GDP / 景氣",      "value": "資料未取得（請查主計總處/國發會景氣燈號）", "source": "主計總處", "as_of": "—"},
+            {"name": "利率 / 央行政策",
+             "value": ir_value,
+             "source": "中央銀行",
+             "as_of": ir_date if ir_date else "—"},
+            {"name": "通膨 CPI",
+             "value": "資料未取得（主計總處 API 目前無法自動取得，請至 stat.gov.tw 查閱）",
+             "source": "主計總處", "as_of": "—"},
+            {"name": "GDP / 景氣",
+             "value": "資料未取得（請至國發會景氣燈號網站 index.ndc.gov.tw 查閱）",
+             "source": "國發會", "as_of": "—"},
         ],
         "interpretation": (
-            "白話講：總體經濟（利率、通膨、景氣）會影響整體股市資金與該產業冷熱，"
-            "本網站尚未自動串接，建議搭配新聞與官方數據一起看。"
+            "白話講：利率上升代表借錢變貴，企業成本增加，股市資金容易外流；"
+            "利率下降則反之。通膨與景氣燈號會影響整體股市與產業冷熱，"
+            "CPI/GDP 目前尚未自動串接，建議搭配新聞與官方數據一起看。"
         ),
     }
 
@@ -318,6 +337,7 @@ def _build_summary(name, ctx, inst, fin_data):
     if not ctx.get("ok"):
         return {
             "rating": "觀望",
+            "rating_desc": "目前看不出明確方向，市場偏保守整理，建議先按兵不動、觀望後續發展。",
             "oneliner": "可取得的歷史資料不足，建議先觀望並補充更多資料再判斷。",
             "trend": "資料不足，趨勢無法判斷。",
             "add_timing": "資料不足，暫不建議。",
@@ -369,6 +389,14 @@ def _build_summary(name, ctx, inst, fin_data):
     else:
         rating = "觀望"
 
+    rating_desc = {
+        "買進":   "多項技術面、財務面與法人籌碼同時偏多，相對適合考慮分批進場；切勿一次全押，做好資金控管。",
+        "觀望偏多": "整體偏樂觀，但信號尚不夠強，可先持續關注、等待更明確的買進確認再行動。",
+        "觀望":   "目前看不出明確方向，市場偏保守整理，建議先按兵不動、觀望後續發展。",
+        "觀望偏空": "已出現部分偏空信號，持有者建議謹慎評估是否縮減部位、降低風險；觀望為主。",
+        "賣出":   "多項指標同時發出警示，風險偏高。若已持有，建議認真考慮設立停損、保護本金。",
+    }.get(rating, "")
+
     trend_word = {"多頭": "偏多（上升）", "空頭": "偏空（下降）", "盤整": "盤整（方向不明）"}[trend]
 
     fin_parts = []
@@ -400,6 +428,7 @@ def _build_summary(name, ctx, inst, fin_data):
 
     return {
         "rating":      rating,
+        "rating_desc": rating_desc,
         "oneliner":    oneliner,
         "trend":       "技術面趨勢為%s。判斷依據：收盤價與 MA20、MA60 的相對位置。" % trend_word,
         "add_timing":  add_t,

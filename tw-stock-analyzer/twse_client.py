@@ -358,9 +358,12 @@ def _get_otc_institutional(code):
 # ---------- 財報數據（MOPS 公開資訊觀測站） ----------
 
 def get_financial_data(code, market="twse"):
-    """從 TWSE/TPEX openapi（EPS、ROE）與 MOPS（毛利率）抓最近季度財務摘要。
+    """從 TWSE openapi 抓最近季度財務摘要。
+    - EPS：t187ap14_L（上市）；上櫃無可用公開端點。
+    - 毛利率：t187ap17_L（上市）；上櫃無可用公開端點。
+    - ROE/ROA：原 t187ap06_L 已於 2026 年下架，目前無替代來源。
+    - MOPS ajax_t163sb10 已被安全政策封鎖，不再呼叫。
     回傳 dict：{eps, roe, roa, gross_margin, year, quarter, source}。
-    所有欄位未取得時為 None / 空字串。
     """
     code = str(code).strip()
     result = {
@@ -368,43 +371,51 @@ def get_financial_data(code, market="twse"):
         "gross_margin": None, "year": "", "quarter": "", "source": "",
     }
 
-    # 嘗試 TWSE / OTC openapi 財務摘要（t187ap06_L / t187ap06_O）
+    if market != "twse":
+        # 上櫃股票：t187ap14_O / t187ap17_O 已於 2026 年下架，無替代端點
+        return result
+
+    # EPS：t187ap14_L（上市）
     try:
-        api = ("https://openapi.twse.com.tw/v1/opendata/t187ap06_L"
-               if market == "twse"
-               else "https://openapi.twse.com.tw/v1/opendata/t187ap06_O")
-        raw = _fetch_json(api)
+        raw = _fetch_json("https://openapi.twse.com.tw/v1/opendata/t187ap14_L")
         matches = [r for r in raw if str(r.get("公司代號", "")).strip() == code]
         if matches:
             matches.sort(
-                key=lambda r: (str(r.get("年度", "0")), str(r.get("季別", "0"))),
+                key=lambda r: (str(r.get("年度", "0")).zfill(4),
+                               str(r.get("季別", "0")).zfill(1)),
                 reverse=True,
             )
             latest = matches[0]
             result["eps"] = _clean_num(
-                _find_key(latest, ["每股盈餘", "基本每股盈餘", "稀釋每股盈餘", "EPS"]))
-            result["roe"] = _clean_num(
-                _find_key(latest, ["股東權益報酬率", "ROE", "權益報酬率"]))
-            result["roa"] = _clean_num(
-                _find_key(latest, ["資產報酬率", "ROA"]))
-            result["year"] = str(latest.get("年度", ""))
+                _find_key(latest, ["基本每股盈餘(元)", "基本每股盈餘", "EPS"]))
+            roc_year = str(latest.get("年度", ""))
+            result["year"] = str(int(roc_year) + 1911) if roc_year.isdigit() else roc_year
             result["quarter"] = str(latest.get("季別", ""))
-            result["source"] = "TWSE/TPEX OpenAPI"
+            result["source"] = "TWSE OpenAPI"
     except Exception:
         pass
 
-    # 嘗試 MOPS 毛利率（損益表 t163sb10）
+    # 毛利率：t187ap17_L（上市）
     try:
-        gm = _get_mops_gross_margin(code)
-        if gm.get("gross_margin") is not None:
-            result["gross_margin"] = gm["gross_margin"]
-            if not result["year"]:
-                result["year"] = str(gm.get("year", ""))
-                result["quarter"] = str(gm.get("quarter", ""))
-            if not result["source"]:
-                result["source"] = "MOPS"
-            else:
-                result["source"] += " + MOPS"
+        raw = _fetch_json("https://openapi.twse.com.tw/v1/opendata/t187ap17_L")
+        matches = [r for r in raw if str(r.get("公司代號", "")).strip() == code]
+        if matches:
+            matches.sort(
+                key=lambda r: (str(r.get("年度", "0")).zfill(4),
+                               str(r.get("季別", "0")).zfill(1)),
+                reverse=True,
+            )
+            latest = matches[0]
+            gm = _clean_num(
+                _find_key(latest, ["毛利率(%)(營業毛利)/(營業收入)", "毛利率"]))
+            if gm is not None:
+                result["gross_margin"] = gm
+                if not result["year"]:
+                    roc_year = str(latest.get("年度", ""))
+                    result["year"] = str(int(roc_year) + 1911) if roc_year.isdigit() else roc_year
+                    result["quarter"] = str(latest.get("季別", ""))
+                if not result["source"]:
+                    result["source"] = "TWSE OpenAPI"
     except Exception:
         pass
 
@@ -461,6 +472,37 @@ def _get_mops_gross_margin(code):
             year -= 1
 
     return {}
+
+
+# ---------- 總體經濟 ----------
+
+def get_macro_data():
+    """嘗試抓取總體經濟指標。
+    - 利率：台灣中央銀行重貼現率（可取得）。
+    - CPI / GDP：主計總處 API 有 SSL 憑證問題，目前無法自動取得。
+    回傳 dict：{interest_rate, interest_date, interest_source}。
+    """
+    import re as _re
+
+    result = {"interest_rate": None, "interest_date": "", "interest_source": "中央銀行"}
+
+    try:
+        html = _fetch("https://www.cbc.gov.tw/tw/cp-525-208-87EAB-1.html")
+        idx = html.find("重貼現")
+        if idx != -1:
+            ctx = html[max(0, idx - 200): idx + 600]
+            date_m = _re.search(r"(\d{4}-\d{2}-\d{2})", ctx)
+            rate_m = _re.search(r"<em>([^<]+)</em>", ctx)
+            if rate_m:
+                rate_str = rate_m.group(1).replace("%", "").replace("％", "").strip()
+                v = _clean_num(rate_str)
+                if v is not None:
+                    result["interest_rate"] = v
+                    result["interest_date"] = date_m.group(1) if date_m else ""
+    except Exception:
+        pass
+
+    return result
 
 
 # ---------- 新聞 ----------

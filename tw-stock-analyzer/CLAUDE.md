@@ -35,7 +35,7 @@ python -c "import twse_client as t; print(t.get_news('2330', '台積電'))"
 
 | 模組 | 職責 |
 |------|------|
-| `twse_client.py` | 抓 TWSE/TPEX 公開 API（公司清單、日K、估值、法人）、MOPS 財報（POST）、Google News RSS；含 SSL context 建立、記憶體快取、重試 |
+| `twse_client.py` | 抓 TWSE/TPEX 公開 API（公司清單、日K、估值、法人）、Google News RSS；含 SSL context 建立、記憶體快取、重試 |
 | `indicators.py` | 純 Python 計算 MA/KD/MACD/RSI，不依賴 numpy 等套件 |
 | `stock_analyzer.py` | 串接上兩者，做規則化評等，組出 analysis dict |
 | `html_report.py` | analysis dict → 獨立 HTML 字串（含 Chart.js JSON 內嵌） |
@@ -47,7 +47,8 @@ python -c "import twse_client as t; print(t.get_news('2330', '台積電'))"
 meta / summary / glossary / price_series / fundamental / technical / chips / macro / news / risks
 ```
 - `meta` 新增 `market`（`"twse"` | `"otc"`）與 `market_label` 欄位
-- `fundamental.metrics` 新增 EPS、ROE、ROA、毛利率列
+- `summary` 新增 `rating_desc`（針對投資新手的評等白話說明）
+- `fundamental.metrics` 含 EPS（t187ap14_L）、毛利率（t187ap17_L）；ROE/ROA 原端點下架，顯示「資料未取得」
 - `fundamental.industry` 為產業質化分析字串
 - `news` 為 `[{title, link, date}]` 清單（最多 6 筆）
 - `price_series` 含 dates/close/volume/ma5/ma20/ma60 序列，直接序列化進 HTML 供 Chart.js 使用
@@ -72,8 +73,13 @@ meta / summary / glossary / price_series / fundamental / technical / chips / mac
 `https://query1.finance.yahoo.com/v8/finance/chart/{CODE}.TWO?interval=1d&range=7mo`
 上櫃股票 Yahoo 代號格式為 `代號.TWO`（如 `6488.TWO`）。回傳 Unix timestamp + OHLCV 陣列，`utcfromtimestamp()` 轉 `yyyy-mm-dd`。
 
-**5. MOPS 財報（毛利率）**
-用 POST 到 `mops.twse.com.tw/mops/web/ajax_t163sb10`（`step=1, CO_ID, SYEAR, SSEASON, REPORT_ID=C`）。回傳 HTML，用 regex 找「毛利」行的百分比欄。金融/保險業損益表結構不同，不顯示毛利率。回應可能為 big5 encoding，`_fetch_post()` 自動 fallback。
+**5. EPS / 毛利率端點替換（2026 年）**
+- `openapi.twse.com.tw/v1/opendata/t187ap06_L`（原 EPS/ROE/ROA）：**已下架**（回傳 404 HTML 頁）。
+- `mops.twse.com.tw/mops/web/ajax_t163sb10`（原毛利率）：**被安全政策封鎖**（回傳「FOR SECURITY REASONS」頁）。
+- **現行替代**：EPS 改用 `t187ap14_L`（欄位「基本每股盈餘(元)」），毛利率改用 `t187ap17_L`（欄位「毛利率(%)(營業毛利)/(營業收入)」）。
+- 年度欄位為民國年（如「115」），需 +1911 轉西元。
+- ROE / ROA 目前無可用的替代 TWSE openapi 端點，顯示「資料未取得」。
+- `t187ap14_O` / `t187ap17_O`（上櫃同類端點）**已下架**，上櫃股票財務數據全部顯示「資料未取得」。
 
 **6. 新聞（Google News RSS）**
 `news.google.com/rss/search?q=...&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`，用 Python 內建 `xml.etree.ElementTree` 解析。若 Google RSS 失敗，fallback 到 MOPS 公司 RSS。**新聞 URL 在傳入 `_TEMPLATE.format()` 之前需替換 `{`/`}` 為 `{{`/`}}`**（見 `_make_news_html()`），否則 KeyError。
@@ -102,8 +108,11 @@ meta / summary / glossary / price_series / fundamental / technical / chips / mac
 | 上櫃本益比/PB/殖利率 | `www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis` |
 | 上市三大法人 | `www.twse.com.tw/rwd/zh/fund/T86?date=YYYYMMDD&selectType=ALL&response=json` |
 | 上櫃三大法人 | `www.tpex.org.tw/web/fund/three_institutional/3itrade_fund.php?...` |
-| EPS / ROE（TWSE openapi） | `openapi.twse.com.tw/v1/opendata/t187ap06_L`（上市）/ `t187ap06_O`（上櫃） |
-| 毛利率（MOPS） | POST `mops.twse.com.tw/mops/web/ajax_t163sb10`，HTML 解析 |
+| EPS（上市） | `openapi.twse.com.tw/v1/opendata/t187ap14_L`（欄位：基本每股盈餘(元)，年度為民國年需 +1911） |
+| 毛利率（上市） | `openapi.twse.com.tw/v1/opendata/t187ap17_L`（欄位：毛利率(%)(營業毛利)/(營業收入)） |
+| EPS / 毛利率（上櫃） | 無可用端點（t187ap14_O / t187ap17_O 已下架） |
+| ROE / ROA | 無可用端點（t187ap06_L 已下架，目前顯示「資料未取得」） |
+| 央行利率 | `www.cbc.gov.tw/tw/cp-525-208-87EAB-1.html`，HTML 解析重貼現率 |
 | 新聞 | Google News RSS / MOPS 公司 RSS（fallback） |
 
 支援上市（TWSE）與上櫃（TPEX）；興櫃及未上市不支援。
